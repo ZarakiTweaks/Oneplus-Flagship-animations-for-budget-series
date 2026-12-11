@@ -12,7 +12,10 @@
 
 ### Key Features
 
-* **Automated OxygenOS 15+ Transition Player Setup**
+* **Automatic Android Security Patch Guard (June 2026+)**
+  * Queries `ro.build.version.security_patch` on device connection and execution.
+  * If the security patch is **June 2026 (`2026-06-01`) or newer**, Z-Tweaks automatically blocks Transition Player setup, APK installation, and `tp.sh` / `tp-start.sh` file pushes—leaving only the **ADB Optimizer profiles** and **Compile all system apps** options active.
+* **Automated OxygenOS 15+ Transition Player Setup (Pre-June 2026 Patch)**
   * Detects connected device model, OxygenOS version, and Android build via ADB.
   * Installs `Transition Player.apk`, pushes `tp-start.sh` and `tp.sh` with Unix `LF` line endings to `/data/local/tmp/`, launches the background daemon, captures the launcher handle automatically, and enables `persist.sys.oplus.anim_level 1`.
   * Restarts `com.android.launcher` and `com.android.systemui` cleanly and enables Material UI blur (`system_material_blur_enable 1`) and stroke (`system_material_stroke_enable 1`).
@@ -48,7 +51,6 @@ ztweaks/
 ├── Install.bat                    # Alternate installer entry point
 ├── Setup_Installer.ps1            # Windows Forms setup wizard UI
 ├── installer_core.ps1             # Core installer engine (Python, ADB, shortcuts, EXE builder)
-├── Upload_to_GitHub.bat           # Helper script to initialize & push this repo to GitHub
 ├── app_files/
 │   ├── main.py                    # Z-Tweaks desktop GUI & ADB automation pipeline
 │   ├── tp.sh                      # TransitionPlayer client wrapper script

@@ -40,6 +40,8 @@ class ZTweaksApp(tk.Tk):
         self.configure(bg="#111218")
 
         self.is_running = False
+        self.tp_restricted_by_patch = False
+        self.detected_security_patch = ""
         self.adb_path = self._locate_adb()
         self._header_img = None
         self._app_icon_img = None
@@ -157,7 +159,7 @@ class ZTweaksApp(tk.Tk):
         ttk.Label(title_col, text="Z-Tweaks — OxygenOS Transition & ADB Optimizer", style="Header.TLabel").pack(anchor="w")
         ttk.Label(
             title_col,
-            text="Sets up Transition Player, applies Balanced + Qualcomm + Lite Power Saving + Vulkan tweaks, compiles all apps, and reboots.",
+            text="Checks security patch compatibility, configures Transition Player (pre-June 2026), applies optimizer profiles, and compiles all apps.",
             style="Sub.TLabel",
         ).pack(anchor="w", pady=(2, 0))
 
@@ -167,14 +169,16 @@ class ZTweaksApp(tk.Tk):
 
         self.device_var = tk.StringVar(value="Device: Scanning...")
         self.oos_var = tk.StringVar(value="OxygenOS Version: —")
+        self.patch_var = tk.StringVar(value="Android Security Patch: —")
         self.status_var = tk.StringVar(value="Status: Checking ADB...")
 
         ttk.Label(info_card, textvariable=self.device_var, style="CardBold.TLabel").grid(row=0, column=0, sticky="w", padx=4, pady=2)
         ttk.Label(info_card, textvariable=self.oos_var, style="Card.TLabel").grid(row=1, column=0, sticky="w", padx=4, pady=2)
-        ttk.Label(info_card, textvariable=self.status_var, style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=4, pady=2)
+        ttk.Label(info_card, textvariable=self.patch_var, style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=4, pady=2)
+        ttk.Label(info_card, textvariable=self.status_var, style="Card.TLabel").grid(row=3, column=0, sticky="w", padx=4, pady=2)
 
         btn_col = ttk.Frame(info_card, style="Card.TFrame")
-        btn_col.grid(row=0, column=1, rowspan=3, sticky="e", padx=4)
+        btn_col.grid(row=0, column=1, rowspan=4, sticky="e", padx=4)
         ttk.Button(btn_col, text="Refresh Device", command=self.detect_device_async).pack(fill="x", pady=(0, 4))
         self.dl_adb_btn = ttk.Button(btn_col, text="Download ADB Tools", command=self.download_adb_async)
         self.dl_adb_btn.pack(fill="x")
@@ -183,14 +187,22 @@ class ZTweaksApp(tk.Tk):
         # Transition Player Files Card
         files_card = ttk.Frame(self, style="Card.TFrame", padding=12)
         files_card.pack(fill="x", padx=20, pady=5)
-        ttk.Label(files_card, text="TRANSITION PLAYER PAYLOAD FILES (READY)", style="CardSection.TLabel").grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 6)
+        self.files_card_header = ttk.Label(
+            files_card, text="TRANSITION PLAYER PAYLOAD FILES (READY)", style="CardSection.TLabel"
         )
+        self.files_card_header.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
 
-        self._add_file_row(files_card, 1, "tp.sh:", self.tp_sh_var, [("Shell Script", "*.sh"), ("All Files", "*.*")])
-        self._add_file_row(files_card, 2, "tp-start.sh:", self.tp_start_var, [("Shell Script", "*.sh"), ("All Files", "*.*")])
-        self._add_file_row(
-            files_card, 3, "Transition Player.apk:", self.apk_path_var, [("Android APK", "*.apk"), ("All Files", "*.*")]
+        self.tp_file_widgets = []
+        self.tp_file_widgets.extend(
+            self._add_file_row(files_card, 1, "tp.sh:", self.tp_sh_var, [("Shell Script", "*.sh"), ("All Files", "*.*")])
+        )
+        self.tp_file_widgets.extend(
+            self._add_file_row(files_card, 2, "tp-start.sh:", self.tp_start_var, [("Shell Script", "*.sh"), ("All Files", "*.*")])
+        )
+        self.tp_file_widgets.extend(
+            self._add_file_row(
+                files_card, 3, "Transition Player.apk:", self.apk_path_var, [("Android APK", "*.apk"), ("All Files", "*.*")]
+            )
         )
         files_card.columnconfigure(1, weight=1)
 
@@ -212,17 +224,19 @@ class ZTweaksApp(tk.Tk):
         self.reboot_after_var = tk.BooleanVar(value=True)
         self.compile_mode_var = tk.StringVar(value="everything")
 
-        ttk.Checkbutton(
+        self.chk_run_tp = ttk.Checkbutton(
             opt_card,
             text="Run Transition Player Setup & Material UI (Steps 1–7)",
             variable=self.run_tp_setup_var,
-        ).grid(row=1, column=0, sticky="w", pady=2)
+        )
+        self.chk_run_tp.grid(row=1, column=0, sticky="w", pady=2)
 
-        ttk.Checkbutton(
+        self.chk_install_apk = ttk.Checkbutton(
             opt_card,
             text="Install / update Transition Player.apk",
             variable=self.install_apk_var,
-        ).grid(row=2, column=0, sticky="w", pady=2)
+        )
+        self.chk_install_apk.grid(row=2, column=0, sticky="w", pady=2)
 
         ttk.Checkbutton(
             opt_card,
@@ -333,7 +347,9 @@ class ZTweaksApp(tk.Tk):
             if chosen:
                 var.set(chosen)
 
-        ttk.Button(parent, text="Browse", command=_browse).grid(row=row, column=2, sticky="e")
+        btn = ttk.Button(parent, text="Browse", command=_browse)
+        btn.grid(row=row, column=2, sticky="e")
+        return [entry, btn]
 
     def log(self, message: str):
         def _append():
@@ -404,8 +420,62 @@ class ZTweaksApp(tk.Tk):
         _, out, _ = self.run_adb(["shell", "getprop", prop_name])
         return out.strip()
 
+    @staticmethod
+    def is_security_patch_june_2026_or_newer(patch_str: str) -> tuple[bool, tuple[int, int, int] | None]:
+        """
+        Parse ro.build.version.security_patch (e.g. '2026-06-01' or '2026-06-05').
+        Returns (True, (year, month, day)) if patch date >= June 1, 2026; else (False, parsed_tuple).
+        """
+        if not patch_str:
+            return False, None
+        m = re.search(r"(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?", patch_str.strip())
+        if not m:
+            return False, None
+        year = int(m.group(1))
+        month = int(m.group(2))
+        day = int(m.group(3)) if m.group(3) else 1
+        parsed = (year, month, day)
+        return (parsed >= (2026, 6, 1)), parsed
+
+    def _apply_security_patch_policy(self, restricted: bool, patch_str: str):
+        """
+        If security patch is June 2026 or newer, lock and uncheck Transition Player setup,
+        APK installation, and file push controls so only ADB optimizations and Compile remain available.
+        """
+        self.tp_restricted_by_patch = restricted
+        self.detected_security_patch = patch_str
+
+        if restricted:
+            self.run_tp_setup_var.set(False)
+            self.install_apk_var.set(False)
+            self.chk_run_tp.configure(
+                state="disabled",
+                text="Run Transition Player Setup & Material UI (Blocked: June 2026+ patch)",
+            )
+            self.chk_install_apk.configure(
+                state="disabled",
+                text="Install / update Transition Player.apk (Blocked: June 2026+ patch)",
+            )
+            self.files_card_header.configure(
+                text="TRANSITION PLAYER PAYLOAD FILES (DISABLED ON JUNE 2026+ SECURITY PATCH)"
+            )
+            for w in self.tp_file_widgets:
+                w.configure(state="disabled")
+        else:
+            self.chk_run_tp.configure(
+                state="normal",
+                text="Run Transition Player Setup & Material UI (Steps 1–7)",
+            )
+            self.chk_install_apk.configure(
+                state="normal",
+                text="Install / update Transition Player.apk",
+            )
+            self.files_card_header.configure(text="TRANSITION PLAYER PAYLOAD FILES (READY)")
+            for w in self.tp_file_widgets:
+                w.configure(state="normal")
+
     def detect_oxygenos_info(self) -> dict:
-        """Query OxygenOS / Oplus build properties and parse major version."""
+        """Query OxygenOS / Oplus build properties, Android version, and security patch date."""
         model = (
             self.get_prop("ro.product.marketname")
             or self.get_prop("ro.vendor.oplus.market.name")
@@ -416,16 +486,24 @@ class ZTweaksApp(tk.Tk):
         rom_ver = self.get_prop("ro.rom.version")
         display_id = self.get_prop("ro.build.display.id")
         android_ver = self.get_prop("ro.build.version.release")
+        security_patch = (
+            self.get_prop("ro.build.version.security_patch")
+            or self.get_prop("ro.vendor.build.security_patch")
+            or ""
+        )
 
         raw_version = oplus_rom or rom_ver or display_id or "Unknown"
         match = re.search(r"(\d+)(?:\.\d+)+", raw_version)
         major_version = int(match.group(1)) if match else None
+        patch_restricted, _ = self.is_security_patch_june_2026_or_newer(security_patch)
 
         return {
             "model": model,
             "raw_version": raw_version,
             "major_version": major_version,
             "android_version": android_ver,
+            "security_patch": security_patch,
+            "patch_restricted": patch_restricted,
         }
 
     def detect_device_async(self):
@@ -436,14 +514,18 @@ class ZTweaksApp(tk.Tk):
         code, out, err = self.run_adb(["devices"])
         if code != 0:
             self.after(0, lambda: self.device_var.set("Device: ADB Not Found"))
+            self.after(0, lambda: self.patch_var.set("Android Security Patch: —"))
             self.after(0, lambda: self.status_var.set(f"Status: {err}"))
+            self.after(0, lambda: self._apply_security_patch_policy(False, ""))
             return
 
         lines = [line.strip() for line in out.splitlines()[1:] if line.strip()]
         if not lines:
             self.after(0, lambda: self.device_var.set("Device: No device connected"))
             self.after(0, lambda: self.oos_var.set("OxygenOS Version: —"))
+            self.after(0, lambda: self.patch_var.set("Android Security Patch: —"))
             self.after(0, lambda: self.status_var.set("Status: Connect phone with USB Debugging enabled"))
+            self.after(0, lambda: self._apply_security_patch_policy(False, ""))
             return
 
         parts = lines[0].split()
@@ -451,7 +533,9 @@ class ZTweaksApp(tk.Tk):
         state = parts[1] if len(parts) > 1 else "unknown"
         if state != "device":
             self.after(0, lambda: self.device_var.set(f"Device: {serial} ({state})"))
+            self.after(0, lambda: self.patch_var.set("Android Security Patch: —"))
             self.after(0, lambda: self.status_var.set("Status: Accept 'Allow USB debugging' prompt on phone"))
+            self.after(0, lambda: self._apply_security_patch_policy(False, ""))
             return
 
         info = self.detect_oxygenos_info()
@@ -459,10 +543,25 @@ class ZTweaksApp(tk.Tk):
         if info["major_version"] is not None:
             ver_label = f"OxygenOS {info['major_version']} [{info['raw_version']}] (Android {info['android_version']})"
 
+        patch_raw = info["security_patch"] or "Unknown"
+        if info["patch_restricted"]:
+            patch_label = f"Android Security Patch: {patch_raw} (June 2026+ — Transition Player Restricted)"
+        else:
+            patch_label = f"Android Security Patch: {patch_raw} (Compatible)"
+
         self.after(0, lambda: self.device_var.set(f"Device: {info['model']} ({serial})"))
         self.after(0, lambda: self.oos_var.set(f"OxygenOS Version: {ver_label}"))
+        self.after(0, lambda: self.patch_var.set(patch_label))
+        self.after(0, lambda: self._apply_security_patch_policy(info["patch_restricted"], patch_raw))
 
-        if info["major_version"] is not None and info["major_version"] < 15:
+        if info["patch_restricted"]:
+            self.after(
+                0,
+                lambda: self.status_var.set(
+                    "Status: June 2026+ security patch detected — Only ADB Optimizations & Compile are available"
+                ),
+            )
+        elif info["major_version"] is not None and info["major_version"] < 15:
             self.after(0, lambda: self.status_var.set("Warning: OxygenOS 15+ is recommended for Transition Player tweaks"))
         else:
             self.after(0, lambda: self.status_var.set("Status: Ready"))
@@ -654,12 +753,28 @@ class ZTweaksApp(tk.Tk):
                 self.set_progress(0, "Failed — No authorized device")
                 return
 
-            # 1. Detect & verify OxygenOS version
+            # 1. Detect & verify OxygenOS version + Security Patch level
             info = self.detect_oxygenos_info()
-            self.log(f"Detected: {info['model']} | OS: {info['raw_version']} | Android {info['android_version']}")
+            patch_display = info["security_patch"] or "Unknown"
+            self.log(
+                f"Detected: {info['model']} | OS: {info['raw_version']} | "
+                f"Android {info['android_version']} | Security Patch: {patch_display}"
+            )
+            self.after(0, lambda: self._apply_security_patch_policy(info["patch_restricted"], patch_display))
 
-            # 2. OxygenOS Transition Player Setup (Steps 1–7 from guide)
-            if self.run_tp_setup_var.get():
+            if info["patch_restricted"]:
+                self.log(
+                    f"[SECURITY PATCH CHECK] Security patch ({patch_display}) is June 2026 or newer."
+                )
+                self.log(
+                    "[RESTRICTED] Transition Player setup, APK install, and tp.sh/tp-start.sh file push are blocked."
+                )
+                self.log(
+                    "[ALLOWED] Proceeding with selected ADB Optimizer profiles and full system app compilation only."
+                )
+
+            # 2. OxygenOS Transition Player Setup (Steps 1–7 from guide — blocked on June 2026+ patch)
+            if not info["patch_restricted"] and self.run_tp_setup_var.get():
                 if info["major_version"] is not None and info["major_version"] < 15:
                     proceed = messagebox.askyesno(
                         "OxygenOS Version Warning",
@@ -778,8 +893,8 @@ class ZTweaksApp(tk.Tk):
                     self._apply_optimizer_preset(label, fname, tp_active)
                 self.run_adb(["shell", "rm", "-rf", "/data/local/tmp/zt_presets"])
 
-            # 4. Step 6 & 7: Restart Launcher/SystemUI & Enable Material UI Effects
-            if self.run_tp_setup_var.get():
+            # 4. Step 6 & 7: Restart Launcher/SystemUI & Enable Material UI Effects (Transition Player only)
+            if not info["patch_restricted"] and self.run_tp_setup_var.get():
                 self.set_progress(76, "Step 6: Restarting Launcher & SystemUI...")
                 self.log("> adb shell am force-stop com.android.launcher")
                 self.run_adb(["shell", "am", "force-stop", "com.android.launcher"])
