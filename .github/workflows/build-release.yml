@@ -1,0 +1,56 @@
+name: Build Z-Tweaks Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build standalone Z-Tweaks.exe
+        working-directory: app_files
+        run: |
+          pyinstaller --noconsole --onefile --clean `
+            --name Z-Tweaks `
+            --icon z_tweaks.ico `
+            --add-data "tp.sh;." `
+            --add-data "tp-start.sh;." `
+            --add-data "Transition Player.apk;." `
+            --add-data "z_tweaks.ico;." `
+            --add-data "z_tweaks.png;." `
+            --add-data "z_tweaks_header.png;." `
+            --add-data "presets;presets" `
+            main.py
+
+      - name: Package Z-Tweaks_Installer.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release_stage -Force | Out-Null
+          Copy-Item Install.bat, Setup_Z-Tweaks.bat, Setup_Installer.ps1, installer_core.ps1, README.md, LICENSE -Destination release_stage
+          Copy-Item app_files -Destination release_stage\app_files -Recurse
+          Compress-Archive -Path release_stage\* -DestinationPath Z-Tweaks_Installer.zip -Force
+
+      - name: Upload Release Artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Z-Tweaks_Installer.zip
+            app_files/dist/Z-Tweaks.exe
