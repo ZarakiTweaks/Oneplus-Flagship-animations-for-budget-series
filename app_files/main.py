@@ -625,6 +625,15 @@ class ZTweaksApp(tk.Tk):
             m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
             if not m or not clickable or not label:
                 continue
+            label_low = label.lower()
+            if (
+                label_low.startswith("folder")
+                or "widget" in label_low
+                or "search" in label_low
+                or label_low.startswith("page ")
+                or node.attrib.get("class") == "android.widget.EditText"
+            ):
+                continue
 
             x1, y1, x2, y2 = map(int, m.groups())
             w, h = x2 - x1, y2 - y1
@@ -654,6 +663,11 @@ class ZTweaksApp(tk.Tk):
         time.sleep(0.9)
 
         icon = self._find_launcher_icon_center()
+        if not icon:
+            # Swipe left to next home screen page in case page 1 only has widgets/folders
+            self.run_adb(["shell", "input", "swipe", "900", "1200", "180", "1200", "250"])
+            time.sleep(0.7)
+            icon = self._find_launcher_icon_center()
         if icon:
             cx, cy, label = icon
             self.log(f'[Auto-Launch] Tapping launcher app icon "{label}" at ({cx}, {cy})...')
@@ -805,6 +819,11 @@ class ZTweaksApp(tk.Tk):
                     self.log(f'> adb install -r "{os.path.basename(tp_apk)}"')
                     c, o, e = self.run_adb(["install", "-r", tp_apk], timeout=60)
                     self.log(o or e)
+                    if c != 0 and ("INSTALL_FAILED_UPDATE_INCOMPATIBLE" in (o + e) or self._is_tp_installed()):
+                        self.log("Updating Transition Player signature — uninstalling previous build first...")
+                        self.run_adb(["uninstall", TP_PACKAGE_NAME], timeout=30)
+                        c, o, e = self.run_adb(["install", tp_apk], timeout=60)
+                        self.log(o or e)
                     if c != 0 and not self._is_tp_installed():
                         raise RuntimeError("Failed to install Transition Player.apk (top.canyie.transitionplayer)")
 
